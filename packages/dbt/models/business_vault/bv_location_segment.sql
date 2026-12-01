@@ -2,6 +2,9 @@
     materialized='table',
     schema='business_vault',
     tags=['owntracks', 'person_activity'],
+    indexes=[
+        {'columns': ['person_hk', 'device_hk', 'start_tst'], 'type': 'btree'},
+    ],
 ) }}
 
 with endpoints as (

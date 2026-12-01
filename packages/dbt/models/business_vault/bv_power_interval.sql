@@ -2,6 +2,9 @@
     materialized='table',
     schema='business_vault',
     tags=['macos', 'macos_power', 'person_activity'],
+    indexes=[
+        {'columns': ['person_hk', 'machine_hk', 'started_at'], 'type': 'btree'},
+    ],
 ) }}
 
 with latest_sat as (
