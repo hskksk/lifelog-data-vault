@@ -23,8 +23,10 @@ models:
     business_vault:
       +schema: business_vault
       # bi_reader SELECT. No-op if the role is absent. See docs/architecture/metabase.md.
+      # Planner stats for the minute mart's index lookups. Indexes are created first.
       +post_hook:
         - "{{ grant_mart_to_bi_reader() }}"
+        - "analyze {{ this }}"
     marts:
       +schema: mart
       # bi_reader SELECT. No-op if the role is absent. See docs/architecture/metabase.md.
