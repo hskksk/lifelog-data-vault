@@ -45,7 +45,9 @@ updates:
       timezone: Asia/Tokyo
     open-pull-requests-limit: 5
 
-  - package-ecosystem: docker
+  # Image tags live in docker-compose*.yml. The docker ecosystem only reads
+  # Dockerfiles and Kubernetes YAML, so it failed this directory every week.
+  - package-ecosystem: docker-compose
     directory: "/deploy/docker"
     schedule:
       interval: weekly
