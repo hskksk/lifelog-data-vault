@@ -4,10 +4,11 @@
     tags=['person_activity'],
 ) }}
 
-with app_minutes as (
+with app_expanded as (
     select
         person_hk,
         person_id,
+        bundle_id,
         gs as minute_at
     from {{ ref('bv_app_usage_interval') }}
     cross join lateral generate_series(
@@ -71,7 +72,7 @@ spine as (
         minute_at,
         bool_or(source_name = 'mac') as mac_activity
     from (
-        select person_hk, person_id, minute_at, 'mac' as source_name from app_minutes
+        select person_hk, person_id, minute_at, 'mac' as source_name from app_expanded
         union all
         select person_hk, person_id, minute_at, 'mac' as source_name from power_minutes
         union all
@@ -80,61 +81,51 @@ spine as (
     group by person_hk, person_id, minute_at
 ),
 
+-- Segments for one device do not overlap (lead() over fixes). The latest
+-- start_tst at or before the minute is the covering segment. A range join
+-- of every spine minute against every segment hits statement_timeout.
+location_devices as (
+    select distinct
+        person_hk,
+        device_hk
+    from {{ ref('bv_location_segment') }}
+),
+
 segment_at_minute as (
     select
-        person_hk,
-        person_id,
-        minute_at,
-        mac_activity,
-        device_hk,
-        device_bk,
-        position_model,
-        start_tst,
-        end_tst,
-        start_lat,
-        start_lon,
-        end_lat,
-        end_lon,
-        start_accuracy_m,
-        end_accuracy_m,
-        distance_m,
-        start_motion_activities,
-        end_motion_activities,
-        start_location_event_hk,
-        end_location_event_hk
-    from (
-        select
-            spine.person_hk,
-            spine.person_id,
-            spine.minute_at,
-            spine.mac_activity,
-            segment.device_hk,
-            segment.device_bk,
-            segment.position_model,
-            segment.start_tst,
-            segment.end_tst,
-            segment.start_lat,
-            segment.start_lon,
-            segment.end_lat,
-            segment.end_lon,
-            segment.start_accuracy_m,
-            segment.end_accuracy_m,
-            segment.distance_m,
-            segment.start_motion_activities,
-            segment.end_motion_activities,
-            segment.start_location_event_hk,
-            segment.end_location_event_hk,
-            row_number() over (
-                partition by spine.person_id, spine.minute_at, segment.device_hk
-                order by segment.start_tst desc
-            ) as segment_rank
-        from spine
-        inner join {{ ref('bv_location_segment') }} as segment
-            on segment.person_hk = spine.person_hk
-            and segment.start_tst <= spine.minute_at
-            and spine.minute_at < segment.end_tst
-    ) as candidates
-    where segment_rank = 1
+        spine.person_hk,
+        spine.person_id,
+        spine.minute_at,
+        spine.mac_activity,
+        segment.device_hk,
+        segment.device_bk,
+        segment.position_model,
+        segment.start_tst,
+        segment.end_tst,
+        segment.start_lat,
+        segment.start_lon,
+        segment.end_lat,
+        segment.end_lon,
+        segment.start_accuracy_m,
+        segment.end_accuracy_m,
+        segment.distance_m,
+        segment.start_motion_activities,
+        segment.end_motion_activities,
+        segment.start_location_event_hk,
+        segment.end_location_event_hk
+    from spine
+    inner join location_devices as devices
+        on devices.person_hk = spine.person_hk
+    cross join lateral (
+        select candidate.*
+        from {{ ref('bv_location_segment') }} as candidate
+        where candidate.person_hk = spine.person_hk
+            and candidate.device_hk = devices.device_hk
+            and candidate.start_tst <= spine.minute_at
+        order by candidate.start_tst desc
+        limit 1
+    ) as segment
+    where spine.minute_at < segment.end_tst
 ),
 
 located as (
@@ -201,6 +192,15 @@ machine_name as (
     order by machine_hk, load_dts desc
 ),
 
+-- Intervals for one machine do not overlap (lead() over pmset events). The
+-- latest started_at at or before the minute is the covering interval.
+power_machines as (
+    select distinct
+        person_hk,
+        machine_hk
+    from {{ ref('bv_power_interval') }}
+),
+
 power_at_minute as (
     select
         spine.person_id,
@@ -212,16 +212,24 @@ power_at_minute as (
         power.power_open,
         power.started_at
     from spine
-    inner join {{ ref('bv_power_interval') }} as power
-        on power.person_hk = spine.person_hk
-        and power.started_at <= spine.minute_at
-        and (power.ended_at is null or spine.minute_at < power.ended_at)
+    inner join power_machines as machines
+        on machines.person_hk = spine.person_hk
+    cross join lateral (
+        select candidate.*
+        from {{ ref('bv_power_interval') }} as candidate
+        where candidate.person_hk = spine.person_hk
+            and candidate.machine_hk = machines.machine_hk
+            and candidate.started_at <= spine.minute_at
+        order by candidate.started_at desc
+        limit 1
+    ) as power
+    left join machine_name
+        on machine_name.machine_hk = power.machine_hk
+    where (power.ended_at is null or spine.minute_at < power.ended_at)
         and (
             not power.power_open
             or spine.minute_at < power.started_at + interval '36 hours'
         )
-    left join machine_name
-        on machine_name.machine_hk = power.machine_hk
 ),
 
 power_agg as (
@@ -248,16 +256,11 @@ power_agg as (
 
 app_at_minute as (
     select
-        spine.person_id,
-        spine.minute_at,
-        array_agg(distinct app.bundle_id order by app.bundle_id) as app_bundle_ids
-    from spine
-    inner join {{ ref('bv_app_usage_interval') }} as app
-        on app.person_hk = spine.person_hk
-        and app.usage_device_scope = 'this_mac'
-        and app.started_at < spine.minute_at + interval '1 minute'
-        and app.ended_at > spine.minute_at
-    group by spine.person_id, spine.minute_at
+        person_id,
+        minute_at,
+        array_agg(distinct bundle_id order by bundle_id) as app_bundle_ids
+    from app_expanded
+    group by person_id, minute_at
 ),
 
 location_payload as (
