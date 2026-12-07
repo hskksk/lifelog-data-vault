@@ -48,7 +48,7 @@ services:
 
   lightdash:
     platform: linux/amd64
-    image: lightdash/lightdash:3.438.0
+    image: lightdash/lightdash:3.516.0
     restart: unless-stopped
     depends_on:
       lightdash-db:
