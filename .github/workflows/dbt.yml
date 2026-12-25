@@ -2,8 +2,10 @@ name: dbt
 
 on:
   # Materialize */15 is pg_cron in supabase/migrations — not a GHA workflow.
-  schedule:
-    - cron: "0 * * * *"
+  # Temporary: hourly schedule paused while the Supabase project is paused.
+  # Restore `schedule` after the project is resumed. Manual runs stay available.
+  # schedule:
+  #   - cron: "0 * * * *"
   workflow_dispatch:
 
 # Build the whole project: the marts merge OwnTracks and Mac sources, so a
